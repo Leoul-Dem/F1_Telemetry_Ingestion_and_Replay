@@ -45,6 +45,27 @@ type RaceTimes struct {
 	DateEnd   string `json:"date_end"`
 }
 
+// Session matches the OpenF1 /v1/sessions response shape
+type Session struct {
+	CircuitKey       int    `json:"circuit_key"`
+	CircuitShortName string `json:"circuit_short_name"`
+	//CountryCode      string `json:"country_code"`
+	//CountryKey       int    `json:"country_key"`
+	CountryName      string `json:"country_name"`
+	DateEnd          string `json:"date_end"`
+	DateStart        string `json:"date_start"`
+	GmtOffset        string `json:"gmt_offset"`
+	//IsCancelled      bool   `json:"is_cancelled"`
+	Location         string `json:"location"`
+	MeetingKey       int    `json:"meeting_key"`
+	SessionKey       int    `json:"session_key"`
+	//SessionName      string `json:"session_name"`
+	SessionType      string `json:"session_type"`
+	Year             int    `json:"year"`
+}
+
+
+
 const (
 	baseLocationURL = "https://api.openf1.org/v1/location"
 	baseCarDataURL  = "https://api.openf1.org/v1/car_data"
@@ -170,6 +191,72 @@ func fetchTimes(sessionKey string) RaceTimes {
 	}
 
 	return raceTimes[0]
+}
+
+func fetchSession(year string) []Session {
+	params := url.Values{}
+	params.Add("year", year)
+	reqURL := fmt.Sprintf("%s?%s", baseTimesURL, params.Encode())
+
+	// Temporary decode shape: includes filter-only fields not kept on Session.
+	type sessionResponse struct {
+		Session
+		IsCancelled bool   `json:"is_cancelled"`
+		SessionName string `json:"session_name"`
+	}
+
+	var raw []sessionResponse
+	if err := fetchJSON(reqURL, &raw); err != nil {
+		log.Printf("Error fetching sessions: %v", err)
+		return nil
+	}
+
+	allowed := map[string]bool{
+		"Race":              true,
+		"Qualifying":        true,
+		"Sprint":            true, // OpenF1 name for sprint race
+		"Sprint Race":       true,
+		"Sprint Qualifying": true,
+	}
+
+	var sessions []Session
+	for _, s := range raw {
+		if s.IsCancelled || !allowed[s.SessionName] {
+			continue
+		}
+		sessions = append(sessions, s.Session)
+	}
+
+	log.Printf("Fetched %d sessions (after filters)", len(sessions))
+	return sessions
+}
+
+func pushSession(sessions []Session) {
+	streamKey := "telemetry:sessions"
+
+	for _, s := range sessions {
+		data, _ := json.Marshal(s)
+
+		err := redisClient.XAdd(ctx, &redis.XAddArgs{
+			Stream: streamKey,
+			Values: map[string]interface{}{
+				"session_key":  s.SessionKey,
+				"meeting_key":  s.MeetingKey,
+				"session_type": s.SessionType,
+				"year":         s.Year,
+				"date_start":   s.DateStart,
+				"date_end":     s.DateEnd,
+				"data":         data,
+			},
+		}).Err()
+
+		if err != nil {
+			log.Printf("Error pushing session to Redis: %v", err)
+		}
+	}
+
+	redisClient.XTrimMaxLenApprox(ctx, streamKey, maxStreamLen, 0)
+	log.Printf("Pushed %d sessions to %s", len(sessions), streamKey)
 }
 
 func fetchLocations(sessionKey string, times RaceTimes) []LocationPoint {
