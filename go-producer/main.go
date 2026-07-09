@@ -64,7 +64,21 @@ type Session struct {
 	Year             int    `json:"year"`
 }
 
-
+// Drivers matches the OpenF1 /v1/drivers response shape
+type Drivers struct {
+	DriverID      int    //`json:"driver_id"` // our permanent unique ID (not season-scoped)
+	BroadcastName string `json:"broadcast_name"`
+	DriverNumber  int    `json:"driver_number"`
+	FirstName     string `json:"first_name"`
+	LastName      string `json:"last_name"`
+	//FullName      string `json:"full_name"`
+	HeadshotURL   string `json:"headshot_url"`
+	//MeetingKey    int    `json:"meeting_key"`
+	NameAcronym   string `json:"name_acronym"`
+	//SessionKey    int    `json:"session_key"`
+	TeamColor    string `json:"team_colour"`
+	TeamName      string `json:"team_name"`
+}
 
 const (
 	baseLocationURL = "https://api.openf1.org/v1/location"
