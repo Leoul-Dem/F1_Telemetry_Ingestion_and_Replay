@@ -1,11 +1,11 @@
 package main
 
 const (
-	baseLocationURL = "https://api.openf1.org/v1/location"
-	baseCarDataURL  = "https://api.openf1.org/v1/car_data"
-	baseSessionsURL    = "https://api.openf1.org/v1/sessions"
+	baseSessionsURL      = "https://api.openf1.org/v1/sessions"
+	baseAppearanceURL    = "https://api.openf1.org/v1/drivers"
 	baseSessionResultURL = "https://api.openf1.org/v1/session_result"
-	baseAppearanceURL = "https://api.openf1.org/v1/drivers"
+	baseCarDataURL       = "https://api.openf1.org/v1/car_data"
+	baseLocationURL      = "https://api.openf1.org/v1/location"
 )
 
 // same shape as https://openf1.org/docs/#sessions
@@ -83,5 +83,3 @@ type LocationPoint struct {
 	Y            float64 `json:"y"`
 	Z            float64 `json:"z"`
 }
-
-

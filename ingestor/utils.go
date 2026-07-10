@@ -1,1 +1,155 @@
 package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+type timeWindow struct {
+	Start time.Time
+	End   time.Time
+}
+
+type carDataRow struct {
+	SessionID  int
+	DriverID   int
+	ObservedAt time.Time
+	Speed      int
+	RPM        int
+	NGear      int
+	Throttle   int
+	Brake      int
+}
+
+type locationRow struct {
+	SessionID  int
+	DriverID   int
+	ObservedAt time.Time
+	X          float64
+	Y          float64
+	Z          float64
+}
+
+func parseTime(value string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parse timestamp %q: %w", value, err)
+	}
+	return parsed, nil
+}
+
+func parseOptionalTime(value string) (*time.Time, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+	parsed, err := parseTime(value)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed, nil
+}
+
+func splitTimeRange(start, end time.Time, size time.Duration) ([]timeWindow, error) {
+	if !end.After(start) {
+		return nil, fmt.Errorf("end time %s must follow start time %s", end, start)
+	}
+	if size <= 0 {
+		return nil, fmt.Errorf("window size must be positive")
+	}
+
+	windows := make([]timeWindow, 0, int(end.Sub(start)/size)+1)
+	for windowStart := start; windowStart.Before(end); {
+		windowEnd := windowStart.Add(size)
+		if windowEnd.After(end) {
+			windowEnd = end
+		}
+		windows = append(windows, timeWindow{Start: windowStart, End: windowEnd})
+		windowStart = windowEnd
+	}
+	return windows, nil
+}
+
+func normalizeSessionType(sessionType, sessionName string) (string, error) {
+	switch strings.TrimSpace(sessionName) {
+	case "Sprint Qualifying", "Sprint Shootout":
+		return "Sprint Qualifying", nil
+	case "Sprint", "Sprint Race":
+		return "Sprint", nil
+	}
+
+	switch strings.TrimSpace(sessionType) {
+	case "Practice":
+		return "Practice", nil
+	case "Qualifying":
+		return "Qualifying", nil
+	case "Race":
+		return "Race", nil
+	case "Sprint Qualifying", "Sprint Shootout":
+		return "Sprint Qualifying", nil
+	case "Sprint", "Sprint Race":
+		return "Sprint", nil
+	default:
+		return "", fmt.Errorf("unsupported session type %q", sessionType)
+	}
+}
+
+func optionalString(value string) any {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func transformCarData(data []CarData, driverIDs map[int]int) ([]carDataRow, int, error) {
+	rows := make([]carDataRow, 0, len(data))
+	skipped := 0
+	for _, point := range data {
+		driverID, found := driverIDs[point.DriverNumber]
+		if !found {
+			skipped++
+			continue
+		}
+		observedAt, err := parseTime(point.Date)
+		if err != nil {
+			return nil, skipped, err
+		}
+		rows = append(rows, carDataRow{
+			SessionID:  point.SessionKey,
+			DriverID:   driverID,
+			ObservedAt: observedAt,
+			Speed:      point.Speed,
+			RPM:        point.RPM,
+			NGear:      point.NGear,
+			Throttle:   point.Throttle,
+			Brake:      point.Brake,
+		})
+	}
+	return rows, skipped, nil
+}
+
+func transformLocations(data []LocationPoint, driverIDs map[int]int) ([]locationRow, int, error) {
+	rows := make([]locationRow, 0, len(data))
+	skipped := 0
+	for _, point := range data {
+		driverID, found := driverIDs[point.DriverNumber]
+		if !found {
+			skipped++
+			continue
+		}
+		observedAt, err := parseTime(point.Date)
+		if err != nil {
+			return nil, skipped, err
+		}
+		rows = append(rows, locationRow{
+			SessionID:  point.SessionKey,
+			DriverID:   driverID,
+			ObservedAt: observedAt,
+			X:          point.X,
+			Y:          point.Y,
+			Z:          point.Z,
+		})
+	}
+	return rows, skipped, nil
+}
