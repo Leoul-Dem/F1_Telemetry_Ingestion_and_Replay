@@ -46,6 +46,27 @@ func (client *OpenF1Client) FetchSessions(ctx context.Context, year int) ([]Sess
 	return sessions, nil
 }
 
+func (client *OpenF1Client) FetchSessionsAfter(ctx context.Context, date time.Time) ([]Session, error) {
+	requestURL := sessionsAfterURL(date)
+	var sessions []Session
+	if err := client.fetchJSON(ctx, requestURL, nil, &sessions); err != nil {
+		var apiError *APIError
+		if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("fetch sessions after %s: %w", date.UTC().Format(time.RFC3339), err)
+	}
+	return sessions, nil
+}
+
+func sessionsAfterURL(date time.Time) string {
+	return fmt.Sprintf(
+		"%s?date_start%%3E%s",
+		baseSessionsURL,
+		url.QueryEscape(date.UTC().Format(time.RFC3339Nano)),
+	)
+}
+
 func (client *OpenF1Client) FetchSession(ctx context.Context, sessionKey int) (Session, error) {
 	params := url.Values{"session_key": {strconv.Itoa(sessionKey)}}
 	var sessions []Session

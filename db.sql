@@ -70,6 +70,7 @@ CREATE TABLE sessions (
     date_start timestamptz NOT NULL,
     date_end timestamptz,
     year smallint NOT NULL,
+    ingestion_completed_at timestamptz,
     
     FOREIGN KEY (circuit_id) REFERENCES circuits(circuit_id),
 

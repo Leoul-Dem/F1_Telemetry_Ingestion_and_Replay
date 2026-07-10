@@ -22,6 +22,7 @@ type options struct {
 	SessionKey       int
 	StartSessionKey  int
 	EndSessionKey    int
+	FullRefresh      bool
 	WindowSize       time.Duration
 	TelemetryPadding time.Duration
 	RequestTimeout   time.Duration
@@ -51,12 +52,23 @@ func run() error {
 	defer database.Close()
 
 	client := NewOpenF1Client(configuration.RequestTimeout, configuration.MaxRetries)
-	sessions, err := sessionsToIngest(ctx, client, configuration)
+	var latestSessionStart *time.Time
+	if !configuration.FullRefresh && configuration.SessionKey == 0 {
+		latestSessionStart, err = database.LatestCompletedSessionStart(ctx)
+		if err != nil {
+			return err
+		}
+		if latestSessionStart != nil {
+			log.Printf("Latest completed session starts at %s", latestSessionStart.UTC().Format(time.RFC3339))
+		}
+	}
+	sessions, err := sessionsToIngest(ctx, client, configuration, latestSessionStart, time.Now().UTC())
 	if err != nil {
 		return err
 	}
 	if len(sessions) == 0 {
-		return fmt.Errorf("OpenF1 returned no sessions")
+		log.Printf("No new sessions available")
+		return nil
 	}
 
 	for index, session := range sessions {
@@ -87,14 +99,16 @@ func parseOptions() options {
 	flag.StringVar(&configuration.DatabaseURL, "database-url", envOrDefault("DATABASE_URL", defaultDatabaseURL),
 		"PostgreSQL connection URL")
 	flag.IntVar(&configuration.Year, "year", time.Now().UTC().Year(),
-		"season year to ingest")
+		"bootstrap or full-refresh season year")
 	flag.IntVar(&configuration.SessionKey, "session-key", 0,
 		"single OpenF1 session key; overrides -year")
 	flag.IntVar(&configuration.StartSessionKey, "start-session-key", 0,
 		"start a season range at this session key")
 	flag.IntVar(&configuration.EndSessionKey, "end-session-key", 0,
 		"end a season range at this session key, inclusive")
-	flag.DurationVar(&configuration.WindowSize, "window", 5*time.Minute,
+	flag.BoolVar(&configuration.FullRefresh, "full", false,
+		"ignore database watermarks and reingest the selected sessions")
+	flag.DurationVar(&configuration.WindowSize, "window", 30*time.Minute,
 		"telemetry request window")
 	flag.DurationVar(&configuration.TelemetryPadding, "padding", 30*time.Minute,
 		"time fetched before and after official session bounds")
@@ -135,6 +149,8 @@ func sessionsToIngest(
 	ctx context.Context,
 	client *OpenF1Client,
 	configuration options,
+	latestSessionStart *time.Time,
+	now time.Time,
 ) ([]Session, error) {
 	if configuration.SessionKey != 0 {
 		session, err := client.FetchSession(ctx, configuration.SessionKey)
@@ -144,7 +160,13 @@ func sessionsToIngest(
 		return []Session{session}, nil
 	}
 
-	sessions, err := client.FetchSessions(ctx, configuration.Year)
+	var sessions []Session
+	var err error
+	if latestSessionStart != nil && configuration.StartSessionKey == 0 && configuration.EndSessionKey == 0 {
+		sessions, err = client.FetchSessionsAfter(ctx, *latestSessionStart)
+	} else {
+		sessions, err = client.FetchSessions(ctx, configuration.Year)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +193,19 @@ func sessionsToIngest(
 	if startIndex >= endIndex {
 		return nil, fmt.Errorf("season range starts after its end")
 	}
-	return sessions[startIndex:endIndex], nil
+
+	selected := make([]Session, 0, endIndex-startIndex)
+	for _, session := range sessions[startIndex:endIndex] {
+		dateStart, err := parseTime(session.DateStart)
+		if err != nil {
+			return nil, fmt.Errorf("session %d: %w", session.SessionKey, err)
+		}
+		if dateStart.After(now) {
+			continue
+		}
+		selected = append(selected, session)
+	}
+	return selected, nil
 }
 
 func sessionIndex(sessions []Session, sessionKey int) int {
@@ -229,19 +263,37 @@ func ingestSession(
 		log.Printf("Session %d has no end time; skipping telemetry", session.SessionKey)
 		return nil
 	}
-	windows, err := splitTimeRange(
-		start.Add(-configuration.TelemetryPadding),
-		end.Add(configuration.TelemetryPadding),
-		configuration.WindowSize,
+	var latestCarData *time.Time
+	var latestLocation *time.Time
+	if !configuration.FullRefresh {
+		latestCarData, latestLocation, err = database.TelemetryWatermarks(ctx, session.SessionKey)
+		if err != nil {
+			return err
+		}
+	}
+
+	telemetryStart := start.Add(-configuration.TelemetryPadding)
+	telemetryEnd := end.Add(configuration.TelemetryPadding)
+	carDataWindows, err := incrementalWindows(
+		telemetryStart, telemetryEnd, latestCarData, configuration.WindowSize,
+	)
+	if err != nil {
+		return err
+	}
+	locationWindows, err := incrementalWindows(
+		telemetryStart, telemetryEnd, latestLocation, configuration.WindowSize,
 	)
 	if err != nil {
 		return err
 	}
 
-	if err := ingestCarData(ctx, client, database, session.SessionKey, windows, driverIDs); err != nil {
+	if err := ingestCarData(ctx, client, database, session.SessionKey, carDataWindows, driverIDs); err != nil {
 		return err
 	}
-	if err := ingestLocations(ctx, client, database, session.SessionKey, windows, driverIDs); err != nil {
+	if err := ingestLocations(ctx, client, database, session.SessionKey, locationWindows, driverIDs); err != nil {
+		return err
+	}
+	if err := database.MarkSessionComplete(ctx, session.SessionKey); err != nil {
 		return err
 	}
 	return nil

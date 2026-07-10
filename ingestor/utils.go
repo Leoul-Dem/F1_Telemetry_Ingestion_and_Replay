@@ -70,6 +70,24 @@ func splitTimeRange(start, end time.Time, size time.Duration) ([]timeWindow, err
 	return windows, nil
 }
 
+func incrementalWindows(
+	start time.Time,
+	end time.Time,
+	latest *time.Time,
+	size time.Duration,
+) ([]timeWindow, error) {
+	if latest != nil && !latest.Before(start) {
+		// OpenF1 emits microseconds but truncates comparison filters to
+		// milliseconds. Start at the next millisecond to avoid replaying the
+		// watermark row.
+		start = latest.Truncate(time.Millisecond).Add(time.Millisecond)
+	}
+	if !start.Before(end) {
+		return nil, nil
+	}
+	return splitTimeRange(start, end, size)
+}
+
 func normalizeSessionType(sessionType, sessionName string) (string, error) {
 	switch strings.TrimSpace(sessionName) {
 	case "Sprint Qualifying", "Sprint Shootout":

@@ -46,6 +46,35 @@ func (database *Database) Close() {
 	}
 }
 
+func (database *Database) LatestCompletedSessionStart(ctx context.Context) (*time.Time, error) {
+	var latest *time.Time
+	if err := database.pool.QueryRow(ctx, `
+		SELECT max(date_start)
+		FROM sessions
+		WHERE ingestion_completed_at IS NOT NULL
+	`).Scan(&latest); err != nil {
+		return nil, fmt.Errorf("query latest session: %w", err)
+	}
+	return latest, nil
+}
+
+func (database *Database) TelemetryWatermarks(
+	ctx context.Context,
+	sessionID int,
+) (*time.Time, *time.Time, error) {
+	var latestCarData *time.Time
+	var latestLocation *time.Time
+	err := database.pool.QueryRow(ctx, `
+		SELECT
+			(SELECT max(observed_at) FROM car_data WHERE session_id = $1),
+			(SELECT max(observed_at) FROM location_point WHERE session_id = $1)
+	`, sessionID).Scan(&latestCarData, &latestLocation)
+	if err != nil {
+		return nil, nil, fmt.Errorf("query telemetry watermarks for session %d: %w", sessionID, err)
+	}
+	return latestCarData, latestLocation, nil
+}
+
 func (database *Database) UpsertSession(ctx context.Context, session Session) error {
 	dateStart, err := parseTime(session.DateStart)
 	if err != nil {
@@ -98,7 +127,8 @@ func (database *Database) UpsertSession(ctx context.Context, session Session) er
 			session_type = EXCLUDED.session_type,
 			date_start = EXCLUDED.date_start,
 			date_end = EXCLUDED.date_end,
-			year = EXCLUDED.year
+			year = EXCLUDED.year,
+			ingestion_completed_at = NULL
 	`, session.SessionKey, session.CircuitKey, sessionType, dateStart, dateEnd, session.Year)
 	if err != nil {
 		return fmt.Errorf("upsert session %d: %w", session.SessionKey, err)
@@ -106,6 +136,21 @@ func (database *Database) UpsertSession(ctx context.Context, session Session) er
 
 	if err := transaction.Commit(ctx); err != nil {
 		return fmt.Errorf("commit session %d: %w", session.SessionKey, err)
+	}
+	return nil
+}
+
+func (database *Database) MarkSessionComplete(ctx context.Context, sessionID int) error {
+	command, err := database.pool.Exec(ctx, `
+		UPDATE sessions
+		SET ingestion_completed_at = now()
+		WHERE session_id = $1
+	`, sessionID)
+	if err != nil {
+		return fmt.Errorf("mark session %d complete: %w", sessionID, err)
+	}
+	if command.RowsAffected() != 1 {
+		return fmt.Errorf("mark session %d complete: session not found", sessionID)
 	}
 	return nil
 }

@@ -26,6 +26,40 @@ func TestSplitTimeRange(t *testing.T) {
 	}
 }
 
+func TestIncrementalWindowsStartAfterLatestPoint(t *testing.T) {
+	start := time.Date(2026, time.July, 9, 12, 0, 0, 0, time.UTC)
+	end := start.Add(30 * time.Minute)
+	latest := start.Add(12 * time.Minute)
+
+	windows, err := incrementalWindows(start, end, &latest, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("incrementalWindows returned an error: %v", err)
+	}
+	if len(windows) != 4 {
+		t.Fatalf("got %d windows, want 4", len(windows))
+	}
+	if !windows[0].Start.Equal(latest.Truncate(time.Millisecond).Add(time.Millisecond)) {
+		t.Fatalf("first window starts at %s, want after %s", windows[0].Start, latest)
+	}
+	if !windows[len(windows)-1].End.Equal(end) {
+		t.Fatalf("last window ends at %s, want %s", windows[len(windows)-1].End, end)
+	}
+}
+
+func TestIncrementalWindowsReturnsEmptyWhenComplete(t *testing.T) {
+	start := time.Date(2026, time.July, 9, 12, 0, 0, 0, time.UTC)
+	end := start.Add(30 * time.Minute)
+	latest := end
+
+	windows, err := incrementalWindows(start, end, &latest, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("incrementalWindows returned an error: %v", err)
+	}
+	if len(windows) != 0 {
+		t.Fatalf("got %d windows, want none", len(windows))
+	}
+}
+
 func TestNormalizeSessionType(t *testing.T) {
 	tests := []struct {
 		sessionType string
