@@ -11,6 +11,13 @@ type timeWindow struct {
 	End   time.Time
 }
 
+type positionRow struct {
+	SessionID  int
+	DriverID   int
+	ObservedAt time.Time
+	Position   int
+}
+
 type carDataRow struct {
 	SessionID  int
 	DriverID   int
@@ -118,6 +125,29 @@ func optionalString(value string) any {
 		return nil
 	}
 	return value
+}
+
+func transformPositions(data []PositionData, driverIDs map[int]int) ([]positionRow, int, error) {
+	rows := make([]positionRow, 0, len(data))
+	skipped := 0
+	for _, point := range data {
+		driverID, found := driverIDs[point.DriverNumber]
+		if !found {
+			skipped++
+			continue
+		}
+		observedAt, err := parseTime(point.Date)
+		if err != nil {
+			return nil, skipped, err
+		}
+		rows = append(rows, positionRow{
+			SessionID:  point.SessionKey,
+			DriverID:   driverID,
+			ObservedAt: observedAt,
+			Position:   point.Position,
+		})
+	}
+	return rows, skipped, nil
 }
 
 func transformCarData(data []CarData, driverIDs map[int]int) ([]carDataRow, int, error) {

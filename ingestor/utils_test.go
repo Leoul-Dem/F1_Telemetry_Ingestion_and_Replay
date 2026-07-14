@@ -85,6 +85,30 @@ func TestNormalizeSessionType(t *testing.T) {
 	}
 }
 
+func TestTransformPositions(t *testing.T) {
+	data := []PositionData{
+		{
+			SessionKey: 9158, DriverNumber: 1,
+			Date: "2023-09-15T09:30:00.295000+00:00", Position: 1,
+		},
+		{
+			SessionKey: 9158, DriverNumber: 99,
+			Date: "2023-09-15T09:30:00.295000+00:00", Position: 2,
+		},
+	}
+
+	rows, skipped, err := transformPositions(data, map[int]int{1: 42})
+	if err != nil {
+		t.Fatalf("transformPositions returned an error: %v", err)
+	}
+	if len(rows) != 1 || skipped != 1 {
+		t.Fatalf("got %d rows and %d skipped, want 1 and 1", len(rows), skipped)
+	}
+	if rows[0].DriverID != 42 || rows[0].SessionID != 9158 || rows[0].Position != 1 {
+		t.Fatalf("unexpected transformed row: %#v", rows[0])
+	}
+}
+
 func TestTransformCarData(t *testing.T) {
 	data := []CarData{
 		{

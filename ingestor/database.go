@@ -61,18 +61,20 @@ func (database *Database) LatestCompletedSessionStart(ctx context.Context) (*tim
 func (database *Database) TelemetryWatermarks(
 	ctx context.Context,
 	sessionID int,
-) (*time.Time, *time.Time, error) {
+) (*time.Time, *time.Time, *time.Time, error) {
 	var latestCarData *time.Time
 	var latestLocation *time.Time
+	var latestPosition *time.Time
 	err := database.pool.QueryRow(ctx, `
 		SELECT
 			(SELECT max(observed_at) FROM car_data WHERE session_id = $1),
-			(SELECT max(observed_at) FROM location_point WHERE session_id = $1)
-	`, sessionID).Scan(&latestCarData, &latestLocation)
+			(SELECT max(observed_at) FROM location_point WHERE session_id = $1),
+			(SELECT max(observed_at) FROM position_data WHERE session_id = $1)
+	`, sessionID).Scan(&latestCarData, &latestLocation, &latestPosition)
 	if err != nil {
-		return nil, nil, fmt.Errorf("query telemetry watermarks for session %d: %w", sessionID, err)
+		return nil, nil, nil, fmt.Errorf("query telemetry watermarks for session %d: %w", sessionID, err)
 	}
-	return latestCarData, latestLocation, nil
+	return latestCarData, latestLocation, latestPosition, nil
 }
 
 func (database *Database) UpsertSession(ctx context.Context, session Session) error {
@@ -355,6 +357,46 @@ func (database *Database) UpsertSessionResults(
 	return upserted, nil
 }
 
+func (database *Database) UpsertStartingGrid(
+	ctx context.Context,
+	sessionID int,
+	grid []StartingGrid,
+	driverIDs map[int]int,
+) (int, error) {
+	if len(grid) == 0 {
+		return 0, nil
+	}
+	transaction, err := database.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin starting grid transaction: %w", err)
+	}
+	defer func() { _ = transaction.Rollback(ctx) }()
+
+	upserted := 0
+	for _, entry := range grid {
+		driverID, found := driverIDs[entry.DriverNumber]
+		if !found {
+			continue
+		}
+		_, err = transaction.Exec(ctx, `
+			INSERT INTO starting_grid (session_id, driver_id, position, lap_duration)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (session_id, driver_id) DO UPDATE SET
+				position = EXCLUDED.position,
+				lap_duration = EXCLUDED.lap_duration
+		`, sessionID, driverID, entry.Position, entry.LapDuration)
+		if err != nil {
+			return upserted, fmt.Errorf("upsert starting grid for driver %d: %w", entry.DriverNumber, err)
+		}
+		upserted++
+	}
+
+	if err := transaction.Commit(ctx); err != nil {
+		return upserted, fmt.Errorf("commit starting grid for session %d: %w", sessionID, err)
+	}
+	return upserted, nil
+}
+
 func marshalOptionalJSON(value any) (any, error) {
 	if value == nil {
 		return nil, nil
@@ -364,6 +406,57 @@ func marshalOptionalJSON(value any) (any, error) {
 		return nil, err
 	}
 	return string(encoded), nil
+}
+
+func (database *Database) UpsertPositions(ctx context.Context, rows []positionRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	transaction, err := database.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin position transaction: %w", err)
+	}
+	defer func() { _ = transaction.Rollback(ctx) }()
+
+	_, err = transaction.Exec(ctx, `
+		CREATE TEMP TABLE ingest_position_data (
+			LIKE position_data INCLUDING DEFAULTS
+		) ON COMMIT DROP
+	`)
+	if err != nil {
+		return fmt.Errorf("create position staging table: %w", err)
+	}
+
+	_, err = transaction.CopyFrom(
+		ctx,
+		pgx.Identifier{"ingest_position_data"},
+		[]string{"session_id", "driver_id", "observed_at", "position"},
+		pgx.CopyFromSlice(len(rows), func(index int) ([]any, error) {
+			row := rows[index]
+			return []any{row.SessionID, row.DriverID, row.ObservedAt, row.Position}, nil
+		}),
+	)
+	if err != nil {
+		return fmt.Errorf("stage positions: %w", err)
+	}
+
+	_, err = transaction.Exec(ctx, `
+		INSERT INTO position_data (session_id, driver_id, observed_at, position)
+		SELECT DISTINCT ON (session_id, driver_id, observed_at)
+			session_id, driver_id, observed_at, position
+		FROM ingest_position_data
+		ORDER BY session_id, driver_id, observed_at
+		ON CONFLICT (session_id, driver_id, observed_at) DO UPDATE SET
+			position = EXCLUDED.position
+	`)
+	if err != nil {
+		return fmt.Errorf("upsert positions: %w", err)
+	}
+
+	if err := transaction.Commit(ctx); err != nil {
+		return fmt.Errorf("commit positions: %w", err)
+	}
+	return nil
 }
 
 func (database *Database) UpsertCarData(ctx context.Context, rows []carDataRow) error {

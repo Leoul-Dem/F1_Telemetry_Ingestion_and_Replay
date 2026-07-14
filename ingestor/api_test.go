@@ -32,4 +32,9 @@ func TestTelemetryURLUsesOpenF1ComparisonSyntax(t *testing.T) {
 	if !strings.Contains(requestURL, "date%3C2024-03-02T15%3A30%3A00Z") {
 		t.Fatalf("telemetry URL lacks upper bound: %s", requestURL)
 	}
+
+	positionURL := telemetryURL(basePositionURL, 9472, start, end)
+	if !strings.HasPrefix(positionURL, basePositionURL+"?session_key=9472") {
+		t.Fatalf("position URL uses wrong endpoint or session: %s", positionURL)
+	}
 }

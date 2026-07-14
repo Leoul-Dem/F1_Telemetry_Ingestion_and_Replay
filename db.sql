@@ -120,6 +120,41 @@ CREATE TABLE session_results (
 
 CREATE INDEX session_results_position_idx ON session_results (session_id, position);
 
+-- Static starting order for races and sprints. Not every session has a grid.
+CREATE TABLE starting_grid (
+    session_id integer NOT NULL,
+    driver_id integer NOT NULL,
+    position smallint NOT NULL,
+    lap_duration float8,
+
+    PRIMARY KEY (session_id, driver_id),
+    FOREIGN KEY (session_id, driver_id)
+        REFERENCES session_drivers(session_id, driver_id)
+        ON DELETE CASCADE,
+
+    CHECK (position BETWEEN 1 AND 99),
+    CHECK (lap_duration IS NULL OR lap_duration >= 0)
+);
+
+CREATE INDEX starting_grid_position_idx ON starting_grid (session_id, position);
+
+-- Timestamped running order. Position 1 identifies the leader at observed_at.
+CREATE TABLE position_data (
+    session_id integer NOT NULL,
+    driver_id integer NOT NULL,
+    observed_at timestamptz NOT NULL,
+    position smallint NOT NULL,
+
+    PRIMARY KEY (session_id, driver_id, observed_at),
+    FOREIGN KEY (session_id, driver_id)
+        REFERENCES session_drivers(session_id, driver_id)
+        ON DELETE CASCADE,
+
+    CHECK (position BETWEEN 1 AND 99)
+);
+
+CREATE INDEX position_data_session_time_idx ON position_data (session_id, observed_at);
+
 CREATE TABLE location_point (
     session_id integer NOT NULL,
     driver_id integer NOT NULL,

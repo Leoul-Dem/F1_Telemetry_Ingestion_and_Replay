@@ -4,6 +4,8 @@ const (
 	baseSessionsURL      = "https://api.openf1.org/v1/sessions"
 	baseAppearanceURL    = "https://api.openf1.org/v1/drivers"
 	baseSessionResultURL = "https://api.openf1.org/v1/session_result"
+	baseStartingGridURL  = "https://api.openf1.org/v1/starting_grid"
+	basePositionURL      = "https://api.openf1.org/v1/position"
 	baseCarDataURL       = "https://api.openf1.org/v1/car_data"
 	baseLocationURL      = "https://api.openf1.org/v1/location"
 )
@@ -57,6 +59,24 @@ type SessionResults struct {
 	NumberOfLaps int `json:"number_of_laps"`
 	Position     int `json:"position"`
 	SessionKey   int `json:"session_key"`
+}
+
+// same shape as https://openf1.org/docs/#starting-grid
+type StartingGrid struct {
+	DriverNumber int      `json:"driver_number"`
+	LapDuration  *float64 `json:"lap_duration"`
+	MeetingKey   int      `json:"meeting_key"`
+	Position     int      `json:"position"`
+	SessionKey   int      `json:"session_key"`
+}
+
+// same shape as https://openf1.org/docs/#position
+type PositionData struct {
+	Date         string `json:"date"`
+	DriverNumber int    `json:"driver_number"`
+	MeetingKey   int    `json:"meeting_key"`
+	Position     int    `json:"position"`
+	SessionKey   int    `json:"session_key"`
 }
 
 // same shape as https://openf1.org/docs/#car-data

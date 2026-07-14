@@ -251,6 +251,16 @@ func ingestSession(
 	}
 	log.Printf("Session %d: upserted %d results", session.SessionKey, resultCount)
 
+	startingGrid, err := client.FetchStartingGrid(ctx, session.SessionKey)
+	if err != nil {
+		return err
+	}
+	gridCount, err := database.UpsertStartingGrid(ctx, session.SessionKey, startingGrid, driverIDs)
+	if err != nil {
+		return err
+	}
+	log.Printf("Session %d: upserted %d starting grid entries", session.SessionKey, gridCount)
+
 	start, err := parseTime(session.DateStart)
 	if err != nil {
 		return err
@@ -265,8 +275,9 @@ func ingestSession(
 	}
 	var latestCarData *time.Time
 	var latestLocation *time.Time
+	var latestPosition *time.Time
 	if !configuration.FullRefresh {
-		latestCarData, latestLocation, err = database.TelemetryWatermarks(ctx, session.SessionKey)
+		latestCarData, latestLocation, latestPosition, err = database.TelemetryWatermarks(ctx, session.SessionKey)
 		if err != nil {
 			return err
 		}
@@ -286,11 +297,20 @@ func ingestSession(
 	if err != nil {
 		return err
 	}
+	positionWindows, err := incrementalWindows(
+		telemetryStart, telemetryEnd, latestPosition, configuration.WindowSize,
+	)
+	if err != nil {
+		return err
+	}
 
 	if err := ingestCarData(ctx, client, database, session.SessionKey, carDataWindows, driverIDs); err != nil {
 		return err
 	}
 	if err := ingestLocations(ctx, client, database, session.SessionKey, locationWindows, driverIDs); err != nil {
+		return err
+	}
+	if err := ingestPositions(ctx, client, database, session.SessionKey, positionWindows, driverIDs); err != nil {
 		return err
 	}
 	if err := database.MarkSessionComplete(ctx, session.SessionKey); err != nil {
@@ -327,6 +347,37 @@ func ingestCarData(
 		total += len(rows)
 	}
 	log.Printf("Session %d: upserted %d car data points", sessionID, total)
+	return nil
+}
+
+func ingestPositions(
+	ctx context.Context,
+	client *OpenF1Client,
+	database *Database,
+	sessionID int,
+	windows []timeWindow,
+	driverIDs map[int]int,
+) error {
+	total := 0
+	for index, window := range windows {
+		positions, err := client.FetchPositions(ctx, sessionID, window.Start, window.End)
+		if err != nil {
+			return err
+		}
+		rows, skipped, err := transformPositions(positions, driverIDs)
+		if err != nil {
+			return fmt.Errorf("transform positions: %w", err)
+		}
+		if skipped > 0 {
+			log.Printf("Session %d position window %d: skipped %d unknown drivers",
+				sessionID, index+1, skipped)
+		}
+		if err := database.UpsertPositions(ctx, rows); err != nil {
+			return err
+		}
+		total += len(rows)
+	}
+	log.Printf("Session %d: upserted %d position points", sessionID, total)
 	return nil
 }
 

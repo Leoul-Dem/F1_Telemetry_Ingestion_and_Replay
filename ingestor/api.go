@@ -101,6 +101,37 @@ func (client *OpenF1Client) FetchSessionResults(ctx context.Context, sessionKey 
 	return results, nil
 }
 
+func (client *OpenF1Client) FetchStartingGrid(ctx context.Context, sessionKey int) ([]StartingGrid, error) {
+	params := url.Values{"session_key": {strconv.Itoa(sessionKey)}}
+	var grid []StartingGrid
+	if err := client.fetchJSON(ctx, baseStartingGridURL, params, &grid); err != nil {
+		var apiError *APIError
+		if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("fetch starting grid for session %d: %w", sessionKey, err)
+	}
+	return grid, nil
+}
+
+func (client *OpenF1Client) FetchPositions(
+	ctx context.Context,
+	sessionKey int,
+	start time.Time,
+	end time.Time,
+) ([]PositionData, error) {
+	requestURL := telemetryURL(basePositionURL, sessionKey, start, end)
+	var positions []PositionData
+	if err := client.fetchJSON(ctx, requestURL, nil, &positions); err != nil {
+		var apiError *APIError
+		if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("fetch positions for session %d: %w", sessionKey, err)
+	}
+	return positions, nil
+}
+
 func (client *OpenF1Client) FetchCarData(
 	ctx context.Context,
 	sessionKey int,
