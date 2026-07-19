@@ -114,6 +114,19 @@ func (client *OpenF1Client) FetchStartingGrid(ctx context.Context, sessionKey in
 	return grid, nil
 }
 
+func (client *OpenF1Client) FetchStints(ctx context.Context, sessionKey int) ([]Stint, error) {
+	params := url.Values{"session_key": {strconv.Itoa(sessionKey)}}
+	var stints []Stint
+	if err := client.fetchJSON(ctx, baseStintsURL, params, &stints); err != nil {
+		var apiError *APIError
+		if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("fetch stints for session %d: %w", sessionKey, err)
+	}
+	return stints, nil
+}
+
 func (client *OpenF1Client) FetchPositions(
 	ctx context.Context,
 	sessionKey int,
@@ -166,6 +179,24 @@ func (client *OpenF1Client) FetchLocations(
 		return nil, fmt.Errorf("fetch locations for session %d: %w", sessionKey, err)
 	}
 	return locations, nil
+}
+
+func (client *OpenF1Client) FetchIntervals(
+	ctx context.Context,
+	sessionKey int,
+	start time.Time,
+	end time.Time,
+) ([]Interval, error) {
+	requestURL := telemetryURL(baseIntervalURL, sessionKey, start, end)
+	var intervals []Interval
+	if err := client.fetchJSON(ctx, requestURL, nil, &intervals); err != nil {
+		var apiError *APIError
+		if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("fetch intervals for session %d: %w", sessionKey, err)
+	}
+	return intervals, nil
 }
 
 // OpenF1 comparison filters use query fragments such as date>=TIMESTAMP rather

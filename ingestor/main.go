@@ -261,6 +261,21 @@ func ingestSession(
 	}
 	log.Printf("Session %d: upserted %d starting grid entries", session.SessionKey, gridCount)
 
+	stints, err := client.FetchStints(ctx, session.SessionKey)
+	if err != nil {
+		return err
+	}
+	stintRows, skippedStints := transformStints(stints, driverIDs)
+	if skippedStints > 0 {
+		log.Printf("Session %d stints: skipped %d unknown drivers",
+			session.SessionKey, skippedStints)
+	}
+	stintCount, err := database.UpsertStints(ctx, stintRows)
+	if err != nil {
+		return err
+	}
+	log.Printf("Session %d: upserted %d stints", session.SessionKey, stintCount)
+
 	start, err := parseTime(session.DateStart)
 	if err != nil {
 		return err
@@ -276,8 +291,10 @@ func ingestSession(
 	var latestCarData *time.Time
 	var latestLocation *time.Time
 	var latestPosition *time.Time
+	var latestInterval *time.Time
 	if !configuration.FullRefresh {
-		latestCarData, latestLocation, latestPosition, err = database.TelemetryWatermarks(ctx, session.SessionKey)
+		latestCarData, latestLocation, latestPosition, latestInterval, err =
+			database.TelemetryWatermarks(ctx, session.SessionKey)
 		if err != nil {
 			return err
 		}
@@ -303,6 +320,12 @@ func ingestSession(
 	if err != nil {
 		return err
 	}
+	intervalWindows, err := incrementalWindows(
+		telemetryStart, telemetryEnd, latestInterval, configuration.WindowSize,
+	)
+	if err != nil {
+		return err
+	}
 
 	if err := ingestCarData(ctx, client, database, session.SessionKey, carDataWindows, driverIDs); err != nil {
 		return err
@@ -311,6 +334,9 @@ func ingestSession(
 		return err
 	}
 	if err := ingestPositions(ctx, client, database, session.SessionKey, positionWindows, driverIDs); err != nil {
+		return err
+	}
+	if err := ingestIntervals(ctx, client, database, session.SessionKey, intervalWindows, driverIDs); err != nil {
 		return err
 	}
 	if err := database.MarkSessionComplete(ctx, session.SessionKey); err != nil {
@@ -378,6 +404,37 @@ func ingestPositions(
 		total += len(rows)
 	}
 	log.Printf("Session %d: upserted %d position points", sessionID, total)
+	return nil
+}
+
+func ingestIntervals(
+	ctx context.Context,
+	client *OpenF1Client,
+	database *Database,
+	sessionID int,
+	windows []timeWindow,
+	driverIDs map[int]int,
+) error {
+	total := 0
+	for index, window := range windows {
+		intervals, err := client.FetchIntervals(ctx, sessionID, window.Start, window.End)
+		if err != nil {
+			return err
+		}
+		rows, skipped, err := transformIntervals(intervals, driverIDs)
+		if err != nil {
+			return fmt.Errorf("transform intervals: %w", err)
+		}
+		if skipped > 0 {
+			log.Printf("Session %d interval window %d: skipped %d unknown drivers",
+				sessionID, index+1, skipped)
+		}
+		if err := database.UpsertIntervals(ctx, rows); err != nil {
+			return err
+		}
+		total += len(rows)
+	}
+	log.Printf("Session %d: upserted %d interval points", sessionID, total)
 	return nil
 }
 

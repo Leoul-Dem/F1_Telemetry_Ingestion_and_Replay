@@ -138,6 +138,31 @@ CREATE TABLE starting_grid (
 
 CREATE INDEX starting_grid_position_idx ON starting_grid (session_id, position);
 
+-- Tire allocation by lap range. Tire age for a replayed lap is
+-- tire_age_at_start + (current_lap - lap_start).
+CREATE TABLE stints (
+    session_id integer NOT NULL,
+    driver_id integer NOT NULL,
+    stint_number smallint NOT NULL,
+    compound text,
+    lap_start smallint NOT NULL,
+    lap_end smallint,
+    tire_age_at_start smallint,
+
+    PRIMARY KEY (session_id, driver_id, stint_number),
+    FOREIGN KEY (session_id, driver_id)
+        REFERENCES session_drivers(session_id, driver_id)
+        ON DELETE CASCADE,
+
+    CHECK (stint_number >= 1),
+    CHECK (lap_start >= 1),
+    CHECK (lap_end IS NULL OR lap_end >= lap_start),
+    CHECK (tire_age_at_start IS NULL OR tire_age_at_start >= 0)
+);
+
+CREATE INDEX stints_session_driver_lap_idx
+    ON stints (session_id, driver_id, lap_start);
+
 -- Timestamped running order. Position 1 identifies the leader at observed_at.
 CREATE TABLE position_data (
     session_id integer NOT NULL,
@@ -154,6 +179,24 @@ CREATE TABLE position_data (
 );
 
 CREATE INDEX position_data_session_time_idx ON position_data (session_id, observed_at);
+
+-- OpenF1 may return numeric gaps, lap-gap strings, or null. JSONB preserves
+-- each source value without lossy coercion.
+CREATE TABLE interval_data (
+    session_id integer NOT NULL,
+    driver_id integer NOT NULL,
+    observed_at timestamptz NOT NULL,
+    "interval" jsonb,
+    gap_to_leader jsonb,
+
+    PRIMARY KEY (session_id, driver_id, observed_at),
+    FOREIGN KEY (session_id, driver_id)
+        REFERENCES session_drivers(session_id, driver_id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX interval_data_session_time_idx
+    ON interval_data (session_id, observed_at);
 
 CREATE TABLE location_point (
     session_id integer NOT NULL,

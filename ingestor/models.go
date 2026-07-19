@@ -5,9 +5,11 @@ const (
 	baseAppearanceURL    = "https://api.openf1.org/v1/drivers"
 	baseSessionResultURL = "https://api.openf1.org/v1/session_result"
 	baseStartingGridURL  = "https://api.openf1.org/v1/starting_grid"
+	baseStintsURL        = "https://api.openf1.org/v1/stints"
 	basePositionURL      = "https://api.openf1.org/v1/position"
 	baseCarDataURL       = "https://api.openf1.org/v1/car_data"
 	baseLocationURL      = "https://api.openf1.org/v1/location"
+	baseIntervalURL      = "https://api.openf1.org/v1/intervals"
 )
 
 // same shape as https://openf1.org/docs/#sessions
@@ -70,6 +72,18 @@ type StartingGrid struct {
 	SessionKey   int      `json:"session_key"`
 }
 
+// same shape as https://openf1.org/docs/#stints
+type Stint struct {
+	Compound       string `json:"compound"`
+	DriverNumber   int    `json:"driver_number"`
+	LapEnd         *int   `json:"lap_end"`
+	LapStart       int    `json:"lap_start"`
+	MeetingKey     int    `json:"meeting_key"`
+	SessionKey     int    `json:"session_key"`
+	StintNumber    int    `json:"stint_number"`
+	TyreAgeAtStart *int   `json:"tyre_age_at_start"`
+}
+
 // same shape as https://openf1.org/docs/#position
 type PositionData struct {
 	Date         string `json:"date"`
@@ -102,4 +116,15 @@ type LocationPoint struct {
 	X            float64 `json:"x"`
 	Y            float64 `json:"y"`
 	Z            float64 `json:"z"`
+}
+
+// same shape as https://openf1.org/docs/#intervals
+type Interval struct {
+	Date         string `json:"date"`
+	DriverNumber int    `json:"driver_number"`
+	// GapToLeader can be a number, lap-gap string, or null; IntervalValue can be a number or null.
+	GapToLeader   any `json:"gap_to_leader"`
+	IntervalValue any `json:"interval"`
+	MeetingKey    int `json:"meeting_key"`
+	SessionKey    int `json:"session_key"`
 }

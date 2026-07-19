@@ -11,6 +11,16 @@ type timeWindow struct {
 	End   time.Time
 }
 
+type stintRow struct {
+	SessionID      int
+	DriverID       int
+	StintNumber    int
+	Compound       string
+	LapStart       int
+	LapEnd         *int
+	TireAgeAtStart *int
+}
+
 type positionRow struct {
 	SessionID  int
 	DriverID   int
@@ -36,6 +46,14 @@ type locationRow struct {
 	X          float64
 	Y          float64
 	Z          float64
+}
+
+type intervalRow struct {
+	SessionID   int
+	DriverID    int
+	ObservedAt  time.Time
+	Interval    any
+	GapToLeader any
 }
 
 func parseTime(value string) (time.Time, error) {
@@ -127,6 +145,28 @@ func optionalString(value string) any {
 	return value
 }
 
+func transformStints(data []Stint, driverIDs map[int]int) ([]stintRow, int) {
+	rows := make([]stintRow, 0, len(data))
+	skipped := 0
+	for _, stint := range data {
+		driverID, found := driverIDs[stint.DriverNumber]
+		if !found {
+			skipped++
+			continue
+		}
+		rows = append(rows, stintRow{
+			SessionID:      stint.SessionKey,
+			DriverID:       driverID,
+			StintNumber:    stint.StintNumber,
+			Compound:       strings.TrimSpace(stint.Compound),
+			LapStart:       stint.LapStart,
+			LapEnd:         stint.LapEnd,
+			TireAgeAtStart: stint.TyreAgeAtStart,
+		})
+	}
+	return rows, skipped
+}
+
 func transformPositions(data []PositionData, driverIDs map[int]int) ([]positionRow, int, error) {
 	rows := make([]positionRow, 0, len(data))
 	skipped := 0
@@ -197,6 +237,30 @@ func transformLocations(data []LocationPoint, driverIDs map[int]int) ([]location
 			X:          point.X,
 			Y:          point.Y,
 			Z:          point.Z,
+		})
+	}
+	return rows, skipped, nil
+}
+
+func transformIntervals(data []Interval, driverIDs map[int]int) ([]intervalRow, int, error) {
+	rows := make([]intervalRow, 0, len(data))
+	skipped := 0
+	for _, point := range data {
+		driverID, found := driverIDs[point.DriverNumber]
+		if !found {
+			skipped++
+			continue
+		}
+		observedAt, err := parseTime(point.Date)
+		if err != nil {
+			return nil, skipped, err
+		}
+		rows = append(rows, intervalRow{
+			SessionID:   point.SessionKey,
+			DriverID:    driverID,
+			ObservedAt:  observedAt,
+			Interval:    point.IntervalValue,
+			GapToLeader: point.GapToLeader,
 		})
 	}
 	return rows, skipped, nil

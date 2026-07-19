@@ -61,20 +61,22 @@ func (database *Database) LatestCompletedSessionStart(ctx context.Context) (*tim
 func (database *Database) TelemetryWatermarks(
 	ctx context.Context,
 	sessionID int,
-) (*time.Time, *time.Time, *time.Time, error) {
+) (*time.Time, *time.Time, *time.Time, *time.Time, error) {
 	var latestCarData *time.Time
 	var latestLocation *time.Time
 	var latestPosition *time.Time
+	var latestInterval *time.Time
 	err := database.pool.QueryRow(ctx, `
 		SELECT
 			(SELECT max(observed_at) FROM car_data WHERE session_id = $1),
 			(SELECT max(observed_at) FROM location_point WHERE session_id = $1),
-			(SELECT max(observed_at) FROM position_data WHERE session_id = $1)
-	`, sessionID).Scan(&latestCarData, &latestLocation, &latestPosition)
+			(SELECT max(observed_at) FROM position_data WHERE session_id = $1),
+			(SELECT max(observed_at) FROM interval_data WHERE session_id = $1)
+	`, sessionID).Scan(&latestCarData, &latestLocation, &latestPosition, &latestInterval)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("query telemetry watermarks for session %d: %w", sessionID, err)
+		return nil, nil, nil, nil, fmt.Errorf("query telemetry watermarks for session %d: %w", sessionID, err)
 	}
-	return latestCarData, latestLocation, latestPosition, nil
+	return latestCarData, latestLocation, latestPosition, latestInterval, nil
 }
 
 func (database *Database) UpsertSession(ctx context.Context, session Session) error {
@@ -397,6 +399,44 @@ func (database *Database) UpsertStartingGrid(
 	return upserted, nil
 }
 
+func (database *Database) UpsertStints(ctx context.Context, rows []stintRow) (int, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	transaction, err := database.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin stints transaction: %w", err)
+	}
+	defer func() { _ = transaction.Rollback(ctx) }()
+
+	upserted := 0
+	for _, row := range rows {
+		_, err = transaction.Exec(ctx, `
+			INSERT INTO stints (
+				session_id, driver_id, stint_number, compound,
+				lap_start, lap_end, tire_age_at_start
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (session_id, driver_id, stint_number) DO UPDATE SET
+				compound = EXCLUDED.compound,
+				lap_start = EXCLUDED.lap_start,
+				lap_end = EXCLUDED.lap_end,
+				tire_age_at_start = EXCLUDED.tire_age_at_start
+		`, row.SessionID, row.DriverID, row.StintNumber, optionalString(row.Compound),
+			row.LapStart, row.LapEnd, row.TireAgeAtStart)
+		if err != nil {
+			return upserted, fmt.Errorf("upsert stint %d for driver %d: %w",
+				row.StintNumber, row.DriverID, err)
+		}
+		upserted++
+	}
+
+	if err := transaction.Commit(ctx); err != nil {
+		return upserted, fmt.Errorf("commit stints: %w", err)
+	}
+	return upserted, nil
+}
+
 func marshalOptionalJSON(value any) (any, error) {
 	if value == nil {
 		return nil, nil
@@ -513,6 +553,68 @@ func (database *Database) UpsertCarData(ctx context.Context, rows []carDataRow) 
 
 	if err := transaction.Commit(ctx); err != nil {
 		return fmt.Errorf("commit car data: %w", err)
+	}
+	return nil
+}
+
+func (database *Database) UpsertIntervals(ctx context.Context, rows []intervalRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	transaction, err := database.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin interval transaction: %w", err)
+	}
+	defer func() { _ = transaction.Rollback(ctx) }()
+
+	_, err = transaction.Exec(ctx, `
+		CREATE TEMP TABLE ingest_interval_data (
+			LIKE interval_data INCLUDING DEFAULTS
+		) ON COMMIT DROP
+	`)
+	if err != nil {
+		return fmt.Errorf("create interval staging table: %w", err)
+	}
+
+	_, err = transaction.CopyFrom(
+		ctx,
+		pgx.Identifier{"ingest_interval_data"},
+		[]string{"session_id", "driver_id", "observed_at", "interval", "gap_to_leader"},
+		pgx.CopyFromSlice(len(rows), func(index int) ([]any, error) {
+			row := rows[index]
+			interval, err := marshalOptionalJSON(row.Interval)
+			if err != nil {
+				return nil, fmt.Errorf("marshal interval: %w", err)
+			}
+			gapToLeader, err := marshalOptionalJSON(row.GapToLeader)
+			if err != nil {
+				return nil, fmt.Errorf("marshal gap to leader: %w", err)
+			}
+			return []any{row.SessionID, row.DriverID, row.ObservedAt, interval, gapToLeader}, nil
+		}),
+	)
+	if err != nil {
+		return fmt.Errorf("stage intervals: %w", err)
+	}
+
+	_, err = transaction.Exec(ctx, `
+		INSERT INTO interval_data (
+			session_id, driver_id, observed_at, "interval", gap_to_leader
+		)
+		SELECT DISTINCT ON (session_id, driver_id, observed_at)
+			session_id, driver_id, observed_at, "interval", gap_to_leader
+		FROM ingest_interval_data
+		ORDER BY session_id, driver_id, observed_at
+		ON CONFLICT (session_id, driver_id, observed_at) DO UPDATE SET
+			"interval" = EXCLUDED."interval",
+			gap_to_leader = EXCLUDED.gap_to_leader
+	`)
+	if err != nil {
+		return fmt.Errorf("upsert intervals: %w", err)
+	}
+
+	if err := transaction.Commit(ctx); err != nil {
+		return fmt.Errorf("commit intervals: %w", err)
 	}
 	return nil
 }

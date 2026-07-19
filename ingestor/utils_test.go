@@ -85,6 +85,29 @@ func TestNormalizeSessionType(t *testing.T) {
 	}
 }
 
+func TestTransformStints(t *testing.T) {
+	lapEnd := 20
+	tireAge := 3
+	data := []Stint{
+		{
+			SessionKey: 9158, DriverNumber: 1, StintNumber: 1,
+			Compound: " SOFT ", LapStart: 1, LapEnd: &lapEnd, TyreAgeAtStart: &tireAge,
+		},
+		{SessionKey: 9158, DriverNumber: 99, StintNumber: 1, LapStart: 1},
+	}
+
+	rows, skipped := transformStints(data, map[int]int{1: 42})
+	if len(rows) != 1 || skipped != 1 {
+		t.Fatalf("got %d rows and %d skipped, want 1 and 1", len(rows), skipped)
+	}
+	row := rows[0]
+	if row.DriverID != 42 || row.SessionID != 9158 || row.StintNumber != 1 ||
+		row.Compound != "SOFT" || row.LapStart != 1 || row.LapEnd == nil || *row.LapEnd != 20 ||
+		row.TireAgeAtStart == nil || *row.TireAgeAtStart != 3 {
+		t.Fatalf("unexpected transformed row: %#v", row)
+	}
+}
+
 func TestTransformPositions(t *testing.T) {
 	data := []PositionData{
 		{
@@ -126,6 +149,28 @@ func TestTransformCarData(t *testing.T) {
 		t.Fatalf("got %d rows and %d skipped, want 1 and 1", len(rows), skipped)
 	}
 	if rows[0].DriverID != 42 || rows[0].SessionID != 9158 || rows[0].Speed != 300 {
+		t.Fatalf("unexpected transformed row: %#v", rows[0])
+	}
+}
+
+func TestTransformIntervals(t *testing.T) {
+	data := []Interval{
+		{
+			SessionKey: 9158, DriverNumber: 1, Date: "2023-09-15T09:30:00.295000+00:00",
+			IntervalValue: 1.234, GapToLeader: "+1 LAP",
+		},
+		{SessionKey: 9158, DriverNumber: 99, Date: "2023-09-15T09:30:00.295000+00:00"},
+	}
+
+	rows, skipped, err := transformIntervals(data, map[int]int{1: 42})
+	if err != nil {
+		t.Fatalf("transformIntervals returned an error: %v", err)
+	}
+	if len(rows) != 1 || skipped != 1 {
+		t.Fatalf("got %d rows and %d skipped, want 1 and 1", len(rows), skipped)
+	}
+	if rows[0].DriverID != 42 || rows[0].SessionID != 9158 || rows[0].Interval != 1.234 ||
+		rows[0].GapToLeader != "+1 LAP" {
 		t.Fatalf("unexpected transformed row: %#v", rows[0])
 	}
 }
